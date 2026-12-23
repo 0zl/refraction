@@ -70,7 +70,9 @@ User switches Profile
 | Cookie bundles | EncryptedSharedPreferences (AndroidX Security) | AES-256 encrypted cookie strings |
 | Encryption key | Android Keystore | Hardware-backed or TEE-backed key |
 
-**Cookie format per Profile**: `Map<String, String>` where key is domain and value is the full `CookieManager.getCookie(domain)` string. Serialized to JSON before encryption.
+**Cookie format per Profile**: `Map<String, String>` keyed by registered cookie domain (`.facebook.com`, `.messenger.com`) with the merged `name=value; ...` cookie header as value. Serialized to JSON before encryption. Legacy bundles keyed by URL (`https://www.facebook.com`) are still accepted and normalized on restore.
+
+**Domain scoping is mandatory**: cookies MUST be restored with `Domain=.facebook.com` (not as host-only `www.facebook.com` cookies). Facebook serves the mobile site on `m.facebook.com`; host-only cookies are not sent there, which bounces a restored session straight back to the login screen. Restore writes `; Domain=<domain>; Path=/; Secure; SameSite=None` (plus `HttpOnly` for Meta's HttpOnly cookies).
 
 **Room schema**:
 ```kotlin
@@ -304,28 +306,34 @@ val sharedPreferences = EncryptedSharedPreferences.create(
 
 Save cookies at these moments:
 - `onPause()` of MainActivity
-- After `onPageFinished()` if URL is the target domain
+- After `onPageFinished()` if URL is a target host (`Constants.isTargetUrl`)
 - Immediately before switching profiles (inside `ProfileManager.switchToProfile`)
 - User taps "Clear Cookies" (deletes the stored bundle)
 
+Capture is guarded: a jar without `c_user` + `xs` never overwrites a stored bundle that still has them, so login/logout/checkpoint pages cannot wipe a working session. Capture merges cookies from `www`, `m`, `web`, `mbasic` facebook.com hosts and messenger.com.
+
+CookieManager must also accept third-party cookies (`setAcceptThirdPartyCookies(webView, true)`) because Facebook's login/checkpoint flows run in cross-site iframes.
+
 ### 6. Target Domain
 
-The app is built for single-domain use. The default target is Facebook, but make the domain configurable via `Constants.kt`:
+The app is built for the Facebook/Messenger web session. The target URLs, cookie URLs, target hosts (www/m/web/mbasic/messenger), cookie domains and session-cookie names live in `Constants.kt`:
 
 ```kotlin
 object Constants {
     const val TARGET_DOMAIN = "https://www.facebook.com"
-    const val TARGET_URL = "https://www.facebook.com"
-
-    val MATERIAL_COLORS = listOf(
-        "#2196F3", "#F44336", "#4CAF50", "#9C27B0",
-        "#FF9800", "#009688", "#E91E63", "#3F51B5",
-        "#00BCD4", "#FFC107", "#CDDC39", "#FF5722"
+    const val TARGET_URL = "https://www.facebook.com/"
+    const val FACEBOOK_COOKIE_DOMAIN = ".facebook.com"
+    const val MESSENGER_COOKIE_DOMAIN = ".messenger.com"
+    val FACEBOOK_COOKIE_URLS = listOf(
+        "https://www.facebook.com", "https://m.facebook.com",
+        "https://web.facebook.com", "https://mbasic.facebook.com"
     )
+    val SESSION_COOKIE_NAMES = listOf("c_user", "xs")
+    // + MATERIAL_COLORS, isTargetHost(), isTargetUrl()
 }
 ```
 
-All cookie capture/restore operations should use this domain.
+The user agent (`UserAgent`) is derived from `WebSettings.getDefaultUserAgent(context)` with the `; wv` / `Version/4.0` WebView markers stripped, so it stays in sync with the real Chrome version and the Sec-CH-UA client hints (a hardcoded outdated Chrome UA can trip Meta's login checks).
 
 ### 7. Profile Limits
 

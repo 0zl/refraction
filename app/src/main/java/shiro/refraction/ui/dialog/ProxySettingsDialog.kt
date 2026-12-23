@@ -62,12 +62,22 @@ class ProxySettingsDialog : DialogFragment() {
         switchEnabled.setOnCheckedChangeListener { _, checked -> updateFieldState(checked) }
         btnTest.setOnClickListener { runTest() }
 
-        return MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.proxy_settings)
             .setView(view)
-            .setPositiveButton(R.string.save) { _, _ -> save() }
+            .setPositiveButton(R.string.save, null)
             .setNegativeButton(R.string.cancel, null)
             .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    if (save()) {
+                        dialog.dismiss()
+                    }
+                }
+        }
+        return dialog
     }
 
     private fun updateFieldState(enabled: Boolean) {
@@ -92,13 +102,15 @@ class ProxySettingsDialog : DialogFragment() {
         )
     }
 
-    private fun save() {
+    /** Returns true when the settings were valid and saved. */
+    private fun save(): Boolean {
         val settings = collectSettings()
         if (settings.enabled && !settings.isValid) {
             tvTestResult.text = getString(R.string.proxy_invalid_input)
-            return
+            return false
         }
         viewModel.saveProxySettings(settings)
+        return true
     }
 
     private fun runTest() {

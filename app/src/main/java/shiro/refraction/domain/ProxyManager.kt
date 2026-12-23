@@ -36,9 +36,8 @@ class ProxyManager(context: Context) {
     }
 
     fun load(): ProxySettings {
-        if (!prefs.getBoolean(KEY_ENABLED, false)) return ProxySettings()
         return ProxySettings(
-            enabled = true,
+            enabled = prefs.getBoolean(KEY_ENABLED, false),
             type = if (prefs.getString(KEY_TYPE, null) == TYPE_HTTP) ProxyType.HTTP else ProxyType.SOCKS5,
             host = prefs.getString(KEY_HOST, "").orEmpty(),
             port = prefs.getInt(KEY_PORT, DEFAULT_SOCKS_PORT),

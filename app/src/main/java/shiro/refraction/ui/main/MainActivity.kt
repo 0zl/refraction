@@ -9,11 +9,13 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -58,7 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordingIndicator: View
     private lateinit var recordingDot: View
     private var pulseAnimator: ObjectAnimator? = null
-    private var isFirstLoad = true
+    private var lastHandledSwitchTick = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -68,8 +70,22 @@ class MainActivity : AppCompatActivity() {
 
         setupViews()
         setupWebView()
+        setupBackNavigation()
         observeState()
         applySavedProxy()
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
 
     private fun setupViews() {
@@ -98,13 +114,22 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
+        // Facebook login and checkpoint flows run inside cross-site iframes, so
+        // third-party cookies must be accepted or the session never sticks.
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = UserAgent.forDesktop(viewModel.desktopMode.value)
+            allowFileAccess = false
+            allowContentAccess = false
+            userAgentString = UserAgent.forDesktop(this@MainActivity, viewModel.desktopMode.value)
             setSupportMultipleWindows(true)
         }
 
@@ -132,7 +157,8 @@ class MainActivity : AppCompatActivity() {
                     progressBar.setProgressCompat(progress, true)
                 }
             },
-            userAgentProvider = { UserAgent.forDesktop(viewModel.desktopMode.value) }
+            userAgentProvider = { UserAgent.forDesktop(this@MainActivity, viewModel.desktopMode.value) },
+            onPopupUrl = { url -> webView.loadUrl(url) }
         )
 
         webView.webViewClient = RefractionWebViewClient(
@@ -168,9 +194,6 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     viewModel.activeProfile.collect { profile ->
                         updateToolbar(profile)
-                        if (profile != null && webView.url == null) {
-                            webView.loadUrl(Constants.TARGET_URL)
-                        }
                     }
                 }
                 launch {
@@ -203,16 +226,19 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 launch {
-                    viewModel.switchEvent.collect {
-                        clearWebViewState()
-                        webView.alpha = 0f
-                        webView.loadUrl(Constants.TARGET_URL)
+                    viewModel.switchTick.collect { tick ->
+                        if (tick != lastHandledSwitchTick) {
+                            lastHandledSwitchTick = tick
+                            clearWebViewState()
+                            webView.alpha = 0f
+                            webView.loadUrl(Constants.TARGET_URL)
+                        }
                     }
                 }
                 launch {
                     viewModel.uaChangedEvent.collect {
                         webView.settings.userAgentString =
-                            UserAgent.forDesktop(viewModel.desktopMode.value)
+                            UserAgent.forDesktop(this@MainActivity, viewModel.desktopMode.value)
                         webView.reload()
                     }
                 }
@@ -433,13 +459,4 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    @Deprecated("Use OnBackPressedDispatcher")
-    override fun onBackPressed() {
-        if (webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
-        }
-    }
 }

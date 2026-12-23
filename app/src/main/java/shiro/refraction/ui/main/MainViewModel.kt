@@ -4,12 +4,12 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import shiro.refraction.data.local.ProfileEntity
 import shiro.refraction.data.model.NetworkRequest
@@ -19,6 +19,7 @@ import shiro.refraction.domain.CookieRepository
 import shiro.refraction.domain.ProfileManager
 import shiro.refraction.domain.ProxyManager
 import shiro.refraction.domain.RequestRecorder
+import shiro.refraction.util.Constants
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -32,8 +33,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _desktopMode = MutableStateFlow(prefs.getBoolean(KEY_DESKTOP_MODE, false))
     val desktopMode: StateFlow<Boolean> = _desktopMode.asStateFlow()
 
-    private val _uaChangedEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val uaChangedEvent: SharedFlow<Unit> = _uaChangedEvent.asSharedFlow()
+    // Channel-backed so an event emitted before the activity collects (e.g. the initial
+    // profile load) is not dropped, without replaying on every onStart.
+    private val uaChangedEvents = Channel<Unit>(Channel.CONFLATED)
+    val uaChangedEvent: Flow<Unit> = uaChangedEvents.receiveAsFlow()
 
     private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
     val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
@@ -50,8 +53,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showEmptyState = MutableStateFlow(false)
     val showEmptyState: StateFlow<Boolean> = _showEmptyState.asStateFlow()
 
-    private val _switchEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val switchEvent: SharedFlow<Unit> = _switchEvent.asSharedFlow()
+    // Monotonic tick incremented on every profile switch. The activity loads the
+    // WebView whenever the tick differs from the last one it handled, which also
+    // reloads after an activity recreation but not on every onStart.
+    private val _switchTick = MutableStateFlow(0L)
+    val switchTick: StateFlow<Long> = _switchTick.asStateFlow()
 
     private val _proxySettings = MutableStateFlow(proxyManager.load())
     val proxySettings: StateFlow<ProxySettings> = _proxySettings.asStateFlow()
@@ -59,13 +65,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isRecording: StateFlow<Boolean> = requestRecorder.isRecording
     val recordedRequests: StateFlow<List<NetworkRequest>> = requestRecorder.requests
 
+    private var initialLoadStarted = false
+
     init {
         viewModelScope.launch {
             profileManager.observeProfiles().collect { entities ->
                 val models = entities.map { it.toModel() }
                 _profiles.value = models
                 _showEmptyState.value = models.isEmpty()
-                if (_activeProfile.value == null && models.isNotEmpty()) {
+                if (_activeProfile.value == null && models.isNotEmpty() && !initialLoadStarted) {
+                    initialLoadStarted = true
                     loadInitialProfile(models)
                 }
             }
@@ -77,7 +86,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         switchToProfile(null, default)
     }
 
+    /**
+     * Captures cookies after a page load, but only on Facebook/Messenger hosts so
+     * unrelated pages (about:blank, deep-link error pages, ...) don't touch the jar.
+     */
     fun onPageFinished(url: String) {
+        if (!Constants.isTargetUrl(url)) return
         viewModelScope.launch {
             _activeProfile.value?.let { profile ->
                 cookieRepository.captureAndSave(profile.id)
@@ -95,7 +109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             profileManager.switchToProfile(fromProfileId, toProfile)
             _activeProfile.value = toProfile
             _isLoading.value = false
-            _switchEvent.tryEmit(Unit)
+            _switchTick.value += 1
         }
     }
 
@@ -111,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val profile = profileManager.createProfile(name, colorHex)
             if (_activeProfile.value == null) {
+                initialLoadStarted = true
                 switchToProfile(null, profile)
             }
         }
@@ -126,7 +141,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             profileManager.deleteProfile(profile)
             if (_activeProfile.value?.id == profile.id) {
-                _activeProfile.value = null
+                val remaining = profileManager.getAllProfiles()
+                val next = remaining.find { it.isDefault } ?: remaining.firstOrNull()
+                if (next != null) {
+                    switchToProfile(null, next)
+                } else {
+                    cookieRepository.clearAllCookies()
+                    _activeProfile.value = null
+                    _showEmptyState.value = true
+                }
             }
         }
     }
@@ -152,7 +175,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newValue = !_desktopMode.value
         prefs.edit().putBoolean(KEY_DESKTOP_MODE, newValue).apply()
         _desktopMode.value = newValue
-        _uaChangedEvent.tryEmit(Unit)
+        uaChangedEvents.trySend(Unit)
     }
 
     fun saveProxySettings(settings: ProxySettings) {
@@ -176,7 +199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         requestRecorder.record(request)
     }
 
-    private companion object {
+    companion object {
         private const val PREFS_NAME = "refraction_prefs"
         private const val KEY_DESKTOP_MODE = "desktop_mode"
     }

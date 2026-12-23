@@ -1,0 +1,22 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Local SDK path
+local.properties
+
+# Build outputs (built inside the Docker container)
+build/
+app/build/
+*/build/
+.gradle/
+captures/
+
+# OS
+.DS_Store
+
+# Signing material — never commit
+*.jks
+*.keystore
+keystore/

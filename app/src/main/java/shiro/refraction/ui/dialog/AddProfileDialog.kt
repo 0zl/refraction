@@ -47,12 +47,21 @@ class AddProfileDialog : DialogFragment() {
 
         setupColorPicker(colorContainer)
 
-        return MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(if (editingProfile != null) R.string.edit_profile else R.string.add_profile)
             .setView(view)
-            .setPositiveButton(R.string.save) { _, _ ->
-                val name = nameInput.text.toString().trim()
-                if (name.isNotEmpty()) {
+            .setPositiveButton(R.string.save, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    val name = nameInput.text.toString().trim()
+                    if (name.isEmpty()) {
+                        nameInput.error = getString(R.string.profile_name_required)
+                        return@setOnClickListener
+                    }
                     if (editingProfile != null) {
                         viewModel.updateProfile(
                             editingProfile!!.copy(name = name, colorHex = selectedColor)
@@ -60,10 +69,10 @@ class AddProfileDialog : DialogFragment() {
                     } else {
                         viewModel.createProfile(name, selectedColor)
                     }
+                    dialog.dismiss()
                 }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
+        }
+        return dialog
     }
 
     private fun setupColorPicker(container: LinearLayout) {

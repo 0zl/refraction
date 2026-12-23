@@ -55,10 +55,10 @@ class RequestRecorder {
                     method = obj.optString("m", "GET"),
                     url = obj.optString("u", ""),
                     headers = obj.optJSONObject("h")?.toStringMap() ?: emptyMap(),
-                    requestBody = obj.optString("b", null).takeIf { it != "" && it != "null" },
+                    requestBody = obj.optString("b").takeIf { it != "" && it != "null" },
                     responseCode = obj.optInt("rc", 0),
                     responseHeaders = obj.optJSONObject("rh")?.toStringMap() ?: emptyMap(),
-                    responseBody = obj.optString("rb", null).takeIf { it != "" && it != "null" },
+                    responseBody = obj.optString("rb").takeIf { it != "" && it != "null" },
                     source = when (src) {
                         "ws" -> RequestSource.WEBSOCKET
                         "res" -> RequestSource.RESOURCE

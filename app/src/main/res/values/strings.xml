@@ -6,6 +6,7 @@
     <string name="delete_profile_title">Delete Profile</string>
     <string name="delete_profile_message">This will remove the saved session.</string>
     <string name="profile_name">Profile Name</string>
+    <string name="profile_name_required">Enter a profile name</string>
     <string name="color">Color</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
